@@ -1,36 +1,31 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Approach and execution
 
-## Getting Started
+### Tech Stack & Core Decisions
 
-First, run the development server:
+1. Next.js (App Router) - opinionated so less decision making saves time, no CORS debugging.
+2. TailwindUI - used a pre-built component library to save time on UI development.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## Research & Documentation Strategy
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Stripe's Official Embedded Checkout Docs (Primary Source)
+- Vercel (Lee Robinson's architectural blogs)
+- Dev.to (For specific edge-case debugging)
+- Gemini (doubt-clearance and concepts)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Flow
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. User clicks "Get started today" on the Hobby plan. And the `Checkout` component is called with `priceId` as a prop.
+2. PCI compliance requires the Stripe.js script to be loaded directly from Stripe's servers into the browser. I made the Stripe instance using a singleton pattern so that we only ever download and mount one Stripe instance.
+3. Next.js frontend calls the Server Action (fetchClientSecret). It passes the priceId string.
+4. Next.js from the server securely talks to Stripe and asks for a `client_secret` for the exact amount which is associated to the `priceId`, leaving no room for frontend price manipulation.
+5. Stripe returns the `client_secret` to the browser (client) via the Next.js server. After this, `EmbeddedCheckout` gets mounted.
+6. The user is now on Stripe's secure iframe, leaving no room for the browser or the Next.js server to read raw credit card credentials.
+7. On successful payment, the user is redirected to the `payment-success` page. Concurrently, Stripe calls our webhook to tell the backend that this user just paid and should be upgraded to a pro plan. The webhook verifies the object Stripe sends using a secure webhook secret key.
 
-## Learn More
+## No webhook danger
 
-To learn more about Next.js, take a look at the following resources:
+If we relied on the frontend success page instead of a webhook, the system would be vulnerable to:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Tab Closing - The user will have to land on the `payment-success` page after they pay on the Stripe iframe. If the user immediately closes the tab and never visits `payment-success`, the user will never get created in the DB.
+2. Double Provisioning - If the user refreshes `payment-success` and we are selling consumables, we might sell the same product multiple times for free because the page logic runs again.
+3. URL Re-use - If a user directly lands on `payment-success` using an old, previously paid `session_id=cs_...`, the page will assume the payment just happened right now and might incorrectly provision a user in the DB again.
